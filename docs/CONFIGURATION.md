@@ -217,6 +217,8 @@ $HOME/.config/opencode
 
 执行顺序（OpenCode v2）：`session.create → session.update(permission 全 deny) → session.switchModel(仅配置模型时) → generate → session.remove`。
 
+隔离只拒绝**工具执行**，不保证工具定义对模型不可见；模型仍可能输出工具调用形态内容，此时本次提取失败（`tool_call_instead_of_json`），不写候选。材料中的文件路径只作字面引用；提取会话不允许执行工具。
+
 完整字段示例见上文「完整配置示例（全部字段）」。配置项改动需重启服务；规则 md 内容改动在下一次提取时生效。
 
 迁移：`capture.agent` 与 `capture.target.kind="agent"` 启动报错；`capture.target.kind="model"` 映射为 `capture.model`；两者与新字段同现视为冲突。

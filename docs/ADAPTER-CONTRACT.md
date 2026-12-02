@@ -131,7 +131,7 @@ interface ExtractionOutcome {
 
 `ExtractionService` 只把**已知安全错误码**写入 run 并回传；其余异常折叠为 `generator_failed`，禁止把任意异常文本写入或回传（可能含材料片段）。
 
-白名单（正则 `^(invalid_json|invalid_output|extractor_no_text|session_create_failed|missing_api_key|generator_empty|generator_response_too_large|generator_http_\d{3}|model_selection_unsupported|tool_isolation_unsupported|instructions_unreadable|instructions_too_large|session_cleanup_failed|credential_in_instructions)$`）：
+白名单（正则 `^(invalid_json|invalid_output|extractor_no_text|session_create_failed|missing_api_key|generator_empty|generator_response_too_large|generator_http_\d{3}|generator_timeout|model_selection_unsupported|tool_isolation_unsupported|tool_call_instead_of_json|instructions_unreadable|instructions_too_large|session_cleanup_failed|credential_in_instructions)$`）：
 
 | 错误码 | 来源 | 含义 |
 |---|---|---|
@@ -143,15 +143,19 @@ interface ExtractionOutcome {
 | `generator_empty` | MCP 生成器 | 模型返回空内容 |
 | `generator_response_too_large` | MCP 生成器 | 响应超过 400000 字符 |
 | `generator_http_<3位>` | MCP 生成器 | HTTP 非 2xx（如 `generator_http_500`） |
+| `generator_timeout` | OpenCode 适配器 | 生成超时（60s），已尝试中断临时会话 |
 | `generator_failed` | core 兜底 | 其他一切异常统一折叠 |
 | `model_selection_unsupported` | OpenCode 适配器 | 宿主不支持切换模型，或配置的 provider/model 不可用 |
-| `tool_isolation_unsupported` | OpenCode 适配器 | 宿主无法为临时会话禁用工具 |
+| `tool_isolation_unsupported` | OpenCode 适配器 | 宿主无法施加工具执行拒绝（fail-closed）；**不代表工具定义对模型不可见** |
+| `tool_call_instead_of_json` | OpenCode 适配器 | 生成文本是工具调用形态（如 DSML），整份拒绝；不剥离、不修复 |
 | `instructions_unreadable` | core | 规则文件不存在、不可读或为空 |
 | `instructions_too_large` | core | 规则文件超过大小上限 |
 | `session_cleanup_failed` | OpenCode 适配器 | 临时会话清理失败 |
 | `credential_in_instructions` | core | 规则文件命中凭据，拒绝发送 |
 
 `skipped` 状态（非失败）的 reason：`empty_material`、`credential_residual`、`credential_in_instructions`。
+
+三码层级：`tool_call_instead_of_json` 是 `invalid_json` 的可诊断子类（识别到已取证的调用帧时使用）；无法确定时仍记 `invalid_json`；`generator_failed` 是兜底桶，保持既有统计口径。
 
 ## 7. 幂等键语义
 
@@ -238,6 +242,7 @@ session.create
 ```
 
 - 顺序不可交换；超时应短于租约（`ExtractionService` 默认租约 120s）。
-- **隔离端到端未验证**：权限规则形状已按宿主 2.4.1 的 `Permission.Rule` 对齐，但通配符是否覆盖全部内置/MCP 工具、真实请求是否被拒仍未在真实链路验证；发布前视为待验证项。
+- **隔离语义**：`permissions` deny 只拒绝执行，**不移除工具定义**；模型仍可能尝试调用，宿主可能把调用以文本返回（已复现：含文件路径的摘要会让模型尝试 `read`，deny 后返回 DeepSeek DSML 文本）。适配器必须识别工具调用形态输出并整份拒绝（`tool_call_instead_of_json`），不得剥离后继续解析。
+- **验证状态**：`read` 执行被拒已在真实宿主复现（工具实际未执行）；通配 deny 是否覆盖 MCP 工具、工具定义能否对模型完全不可见，仍未验证。
 - 规则文件在发送前做凭据扫描（core 拒绝 `credential_in_instructions`）。
 - 任务身份包含最终 instructions 的内容 hash（`instructionsHash`）、来源、材料、模型指纹与提取版本。

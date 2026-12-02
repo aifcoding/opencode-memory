@@ -167,7 +167,7 @@ v1 宿主没有结构化来源，也无法强制工具隔离（SDK 没有 permis
 
 提取提示词（`CAPTURE_PROMPT`）与候选校验（`validateCaptureCandidates`）在 core（`@aifcoding/memory-core`），任何宿主适配器复用即可，不要复制；适配器只需提供「材料 + 生成器」，详见 [`docs/ADAPTER-CONTRACT.md`](docs/ADAPTER-CONTRACT.md)。
 
-提取管线（core `ExtractionService`）的安全与幂等行为：逐消息脱敏后对拼接结果**再复扫**凭据（命中即 `credential_residual`，防跨消息重组）；预算**硬上限**（单条超长确定性保留尾部并截断到 `maxInputChars`）；幂等键为**内容 hash**（`sha256` 含 `sourceKind`/`targetFingerprint`/提取版本/最终材料，不再用长度）；失败只回传**白名单错误码**（`invalid_json` / `invalid_output` / `extractor_no_text` / `session_create_failed` / `missing_api_key` / `generator_empty` / `generator_response_too_large` / `generator_http_<3位>`），其余折叠为 `generator_failed`。
+提取管线（core `ExtractionService`）的安全与幂等行为：逐消息脱敏后对拼接结果**再复扫**凭据（命中即 `credential_residual`，防跨消息重组）；预算**硬上限**（单条超长确定性保留尾部并截断到 `maxInputChars`）；幂等键为**内容 hash**（`sha256` 含 `sourceKind`/`targetFingerprint`/提取版本/最终 instructions 内容 hash/最终材料，不再用长度）；失败只回传**白名单错误码**（完整枚举与含义见 [`docs/ADAPTER-CONTRACT.md`](docs/ADAPTER-CONTRACT.md) §6，例如 `invalid_json` / `tool_call_instead_of_json`），其余折叠为 `generator_failed`。
 
 ## OpenCode 适配器配置
 

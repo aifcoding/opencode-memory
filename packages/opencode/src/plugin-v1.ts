@@ -6,12 +6,17 @@ import type { Plugin, PluginInput, ToolContext } from '@opencode-ai/plugin';
 import { escapeXmlText, renderPinnedBlock, renderPinnedEntry } from '@aifcoding/memory-core';
 import type { Trust } from '@aifcoding/memory-core';
 import { createSqliteMemoryManager } from '@aifcoding/memory-core/sqlite';
-import { ExtractionService, composeInstructions, readInstructionsFile } from '@aifcoding/memory-core';
+import {
+  ExtractionService,
+  composeInstructions,
+  readInstructionsFile,
+} from '@aifcoding/memory-core';
 import type { ExtractionMessage, TextGenerator } from '@aifcoding/memory-core';
 import { extractionMaterial, type HostMessage } from './context/material';
 import { defaultRulesPath, ensureRulesTemplate } from './capture/rules';
 import { ensureCommandTemplates } from './capture/commands';
 import { suggestedDomainHint } from './capture/hint';
+import { logError } from './log';
 import { checkAndRefresh } from './self-update';
 
 // 默认个人单机：global 作用域单一记忆池，origin=user / trust=high。
@@ -177,8 +182,7 @@ async function captureMessages(
     instructions = composeInstructions(userRules);
   } catch (error) {
     const code = error instanceof Error ? error.message : 'instructions_unreadable';
-    const reason =
-      code === 'instructions_too_large' ? '规则文件超过大小上限' : '规则文件不可读';
+    const reason = code === 'instructions_too_large' ? '规则文件超过大小上限' : '规则文件不可读';
     return [
       `提取未执行：${reason}（${code}）。`,
       '来源：capture.instructionsFile（或自动规则模板）。',
@@ -209,11 +213,14 @@ async function captureMessages(
           throw new Error('tool_isolation_unsupported');
         }
         if (model) {
-          if (typeof session.switchModel !== 'function') throw new Error('model_selection_unsupported');
+          if (typeof session.switchModel !== 'function')
+            throw new Error('model_selection_unsupported');
           try {
             const switched = await session.switchModel({
               path: { id: childId },
-              body: { model: { providerID: model.provider, id: model.model, variant: model.variant } },
+              body: {
+                model: { providerID: model.provider, id: model.model, variant: model.variant },
+              },
             });
             if (switched && typeof switched === 'object' && 'error' in switched) {
               throw new Error('model_selection_unsupported');
@@ -226,9 +233,7 @@ async function captureMessages(
           path: { id: childId },
           body: {
             ...(agent ? { agent } : {}),
-            parts: [
-              { type: 'text', text: `${instructions}\n\n会话内容：\n${input.data}` },
-            ],
+            parts: [{ type: 'text', text: `${instructions}\n\n会话内容：\n${input.data}` }],
           },
         });
         if (prompt && typeof prompt === 'object' && 'error' in prompt) {
@@ -241,7 +246,7 @@ async function captureMessages(
         return { text };
       } finally {
         await client.session.delete({ path: { id: childId } }).catch(() => {
-          console.error('[agent-memory] session_cleanup_failed');
+          logError('session_cleanup_failed');
         });
       }
     },
@@ -265,6 +270,10 @@ async function captureMessages(
       : 'host-default',
     autoApprove,
   });
+  // 失败在 extract 里已被折叠成返回值，不会抛异常；这里必须显式记录，否则静默。
+  if (outcome.status === 'failed') {
+    logError('Capture extraction failed', new Error(outcome.reason ?? 'failed'));
+  }
   if (outcome.status === 'completed') {
     const created = outcome.approvedCount ?? 0;
     const linked = outcome.linkedCount ?? 0;
@@ -287,6 +296,8 @@ async function captureMessages(
     instructions_too_large: '规则文件超过大小上限。处理：精简规则文件。',
     generator_failed: '生成失败。处理：查看服务日志中的错误码，确认模型与网络可用。',
     generator_timeout: '生成超时（已中断临时会话）。处理：稍后重试，或检查模型响应速度。',
+    tool_call_instead_of_json:
+      '模型输出了工具调用请求而不是 JSON 结果（提取会话不允许执行工具，本次未写入候选）。处理：稍后重试；若持续出现，可改用指令跟随更稳定的 capture.model。',
   };
   const reason = outcome.reason ?? outcome.status;
   const advice = hint[reason];
@@ -398,23 +409,6 @@ function mergeRecallConfig(
   return optionRecall ?? fileRecall;
 }
 
-// 通过 opencode 官方 app.log 写服务端日志，避免 console.* 污染 TUI 消息区
-function logError(client: PluginInput['client'], message: string, error: unknown) {
-  if (!client) return;
-  client.app
-    .log({
-      body: {
-        service: 'agent-memory',
-        level: 'error',
-        message,
-        extra: { error: error instanceof Error ? error.message : String(error) },
-      },
-    })
-    .catch(() => {
-      // 日志失败不影响主流程
-    });
-}
-
 export const v1Plugin: Plugin = async (
   input: PluginInput,
   options: Record<string, unknown> = {},
@@ -470,7 +464,8 @@ export const v1Plugin: Plugin = async (
       '[agent-memory] capture.target.kind=agent 已弃用：模型请配置 capture.model（未配置则使用宿主默认模型）',
     );
   }
-  let model = (rawCapture as { model?: { provider: string; model: string; variant?: string } }).model;
+  let model = (rawCapture as { model?: { provider: string; model: string; variant?: string } })
+    .model;
   if (rawTarget && model) {
     throw new Error('[agent-memory] capture.model 与 capture.target 不能同时配置');
   }
@@ -744,7 +739,8 @@ export const v1Plugin: Plugin = async (
       },
 
       memory_ls: {
-        description: '列出已存的记忆条目（按更新时间倒序）。 English: list stored memories (id, title, type).',
+        description:
+          '列出已存的记忆条目（按更新时间倒序）。 English: list stored memories (id, title, type).',
         args: { limit: z.number().int().min(1).max(200).default(20).describe('最多返回条数') },
         async execute(args: { limit: number }) {
           const list = await manager.listMemories({
@@ -775,7 +771,8 @@ export const v1Plugin: Plugin = async (
       },
 
       memory_forget: {
-        description: '删除一条记忆（软删；删除后不再出现在列表和检索结果中）。 English: soft-delete one memory by id.',
+        description:
+          '删除一条记忆（软删；删除后不再出现在列表和检索结果中）。 English: soft-delete one memory by id.',
         args: { id: z.number().describe('记忆 id') },
         async execute(args: { id: number }) {
           const result = await manager.forgetMemory({ id: args.id });
@@ -959,7 +956,7 @@ export const v1Plugin: Plugin = async (
           ],
         });
       } catch (error) {
-        logError(client, 'Pinned-memory overlay failed', error);
+        logError('Pinned-memory overlay failed', error);
       }
     },
 
@@ -981,7 +978,7 @@ export const v1Plugin: Plugin = async (
         try {
           await manager.archiveSummary({ id, contextKey: sessionId, text, createdAt });
         } catch (error) {
-          logError(client, 'Session summary archive failed', error);
+          logError('Session summary archive failed', error);
           return;
         }
         if (!capture.enabled || !capture.onCompaction) return;
@@ -1001,7 +998,7 @@ export const v1Plugin: Plugin = async (
             capture.autoApprove,
           );
         } catch (error) {
-          logError(client, 'Capture extraction failed', error);
+          logError('Capture extraction failed', error);
         }
       };
 
@@ -1023,16 +1020,12 @@ export const v1Plugin: Plugin = async (
           if (info.agent === 'compaction' || info.mode === 'compaction') {
             const textPart = (msg.parts ?? []).find((p) => p.type === 'text');
             if (textPart && textPart.type === 'text' && textPart.text) {
-              await handleSummary(
-                msg.info.id,
-                textPart.text,
-                msg.info.time?.created ?? Date.now(),
-              );
+              await handleSummary(msg.info.id, textPart.text, msg.info.time?.created ?? Date.now());
             }
           }
         }
       } catch (error) {
-        logError(client, 'Session compaction archive failed', error);
+        logError('Session compaction archive failed', error);
       }
     },
 

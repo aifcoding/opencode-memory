@@ -72,12 +72,12 @@
 
 ### Requirement: 临时生成会话必须隔离
 
-系统 SHALL 在临时会话中禁用全部工具、排除递归采集，并在结束后清理；无法保证隔离时 SHALL 返回 `tool_isolation_unsupported`。
+系统 SHALL 在临时会话中拒绝工具执行（不保证工具定义对模型不可见）、排除递归采集，并在结束后清理；无法施加执行拒绝时 SHALL 返回 `tool_isolation_unsupported`。
 
 #### Scenario: 材料要求执行工具
 
 - **WHEN** 材料或规则要求运行命令、写文件或调用 MCP 工具
-- **THEN** 临时会话无可用工具，只返回文本
+- **THEN** 工具执行被拒绝；模型仍可能返回工具调用形态文本，此时整份拒绝并记 `tool_call_instead_of_json`，不写候选
 
 #### Scenario: 超时清理
 

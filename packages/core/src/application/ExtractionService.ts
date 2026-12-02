@@ -44,7 +44,7 @@ export interface ExtractionOutcome {
 }
 
 const SAFE_ERROR_CODE =
-  /^(invalid_json|invalid_output|extractor_no_text|session_create_failed|missing_api_key|generator_empty|generator_response_too_large|generator_http_\d{3}|generator_timeout|model_selection_unsupported|tool_isolation_unsupported|instructions_unreadable|instructions_too_large|session_cleanup_failed|credential_in_instructions)$/;
+  /^(invalid_json|invalid_output|extractor_no_text|session_create_failed|missing_api_key|generator_empty|generator_response_too_large|generator_http_\d{3}|generator_timeout|model_selection_unsupported|tool_isolation_unsupported|tool_call_instead_of_json|instructions_unreadable|instructions_too_large|session_cleanup_failed|credential_in_instructions)$/;
 
 /** 只把已知安全错误码写入 run/返回调用方；其余一律折叠成 generator_failed。 */
 function safeErrorCode(error: unknown): string {
@@ -95,16 +95,19 @@ export class ExtractionService {
     const selected = request.messages
       .filter(
         (message) =>
-          !message.synthetic &&
-          message.origin !== undefined &&
-          allowedOrigins.has(message.origin),
+          !message.synthetic && message.origin !== undefined && allowedOrigins.has(message.origin),
       )
       .map((message) => ({ ...message, text: redactCredentialText(message.text).text }))
       .filter((message) => message.text.trim().length > 0);
 
     // 脱敏后仍有残留 → 拒绝发送。
     if (selected.some((message) => redactCredentialText(message.text).hits > 0)) {
-      return { status: 'skipped', candidateCount: 0, filteredCount: selected.length, reason: 'credential_residual' };
+      return {
+        status: 'skipped',
+        candidateCount: 0,
+        filteredCount: selected.length,
+        reason: 'credential_residual',
+      };
     }
 
     // 预算硬上限：先按整条淘汰旧消息，单条仍超限时确定性保留尾部（最新内容）。
@@ -119,7 +122,12 @@ export class ExtractionService {
       trimmed = true;
     }
     if (kept.length === 0) {
-      return { status: 'skipped', candidateCount: 0, filteredCount: selected.length, reason: 'empty_material' };
+      return {
+        status: 'skipped',
+        candidateCount: 0,
+        filteredCount: selected.length,
+        reason: 'empty_material',
+      };
     }
     let material = kept.map((message) => message.text).join('\n');
     if (material.length > budget) {
@@ -129,7 +137,12 @@ export class ExtractionService {
 
     // 最终载荷复扫：逐消息脱敏后，拼接仍可能重组出凭据。
     if (redactCredentialText(material).hits > 0) {
-      return { status: 'skipped', candidateCount: 0, filteredCount: selected.length, reason: 'credential_residual' };
+      return {
+        status: 'skipped',
+        candidateCount: 0,
+        filteredCount: selected.length,
+        reason: 'credential_residual',
+      };
     }
 
     // 幂等键用最终材料的内容摘要，不能用长度（同长度不同正文会碰撞）。

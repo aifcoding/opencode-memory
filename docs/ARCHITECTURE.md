@@ -431,7 +431,7 @@ query
 | `core/ports/TextGenerator.ts` | 一次纯文本生成端口 | 已实现 |
 | `core/application/ExtractionService.ts` | 固定安全顺序 + 候选提交 | 已实现 |
 | `core/extraction/{prompt,validate,instructions}.ts` | 默认规则、指令组合、本地校验 | 已实现 |
-| OpenCode adapter | 子会话执行、来源映射、模型切换、工具隔离 | 已实现（v2） |
+| OpenCode adapter | 子会话执行、来源映射、模型切换、工具隔离 | 部分：执行拒绝已实现；工具定义不可见受宿主 API 限制（deny 不拦定义），输出层整份拒绝工具调用形态 |
 | MCP | `memory_extract` + openai-compatible 生成器 | 已实现（真实模型端到端未验证） |
 
 ### 契约

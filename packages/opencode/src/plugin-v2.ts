@@ -4,6 +4,8 @@ import { createSqliteMemoryManager } from '@aifcoding/memory-core/sqlite';
 import { ConfigSchema, defaultDbPath, readConfigFile, v1Plugin } from './plugin-v1';
 import { lastUserText, runAutoMemory, type AutoMemoryConfig } from './context/auto-memory';
 import { captureMaterials } from './context/material';
+import { looksLikeToolCallOutput } from './capture/tool-call';
+import { logError } from './log';
 
 /**
  * v2 宿主适配器。
@@ -23,7 +25,11 @@ type V2Context = {
   };
   session: {
     hook: (name: string, fn: (event: any) => Promise<void> | void) => Promise<unknown> | unknown;
-    update: (input: { sessionID: string; permissions?: unknown; title?: string }) => Promise<unknown>;
+    update: (input: {
+      sessionID: string;
+      permissions?: unknown;
+      title?: string;
+    }) => Promise<unknown>;
     switchModel: (input: { sessionID: string; model: unknown }) => Promise<unknown>;
     context: (input: { sessionID: string }) => Promise<any[]>;
     create: (input: { title?: string }) => Promise<any>;
@@ -69,7 +75,7 @@ function eventSessionID(event: any): string | undefined {
   );
 }
 
-function createV2Client(
+export function createV2Client(
   ctx: V2Context,
   messageCache: Map<string, any[]>,
   captureSessions: Set<string>,
@@ -125,6 +131,10 @@ function createV2Client(
         }
         if (typeof generated.text !== 'string') throw new Error('extractor_no_text');
         if (generated.text.length > 400_000) throw new Error('generator_response_too_large');
+        // 工具被 deny 后，部分 provider 会把工具调用当文本返回；整份拒绝，不修复。
+        if (looksLikeToolCallOutput(generated.text)) {
+          throw new Error('tool_call_instead_of_json');
+        }
         return { data: { parts: [{ type: 'text', text: generated.text }] } };
       },
       async delete({ path }: { path: { id: string } }) {
@@ -134,14 +144,9 @@ function createV2Client(
         return { data: true };
       },
     },
-    app: {
-      async log({ body }: { body?: any }) {
-        console.error(`[agent-memory] ${body?.message ?? ''}`, body?.extra ?? '');
-      },
-    },
     tui: {
       async showToast() {
-        /* v2 server 没有 TUI toast；错误走 app.log / console */
+        /* v2 server 没有 TUI toast；错误走文件日志 */
       },
     },
   };
@@ -219,6 +224,8 @@ export async function v2Setup(ctx: V2Context) {
 
   const transform = anyHooks['experimental.chat.messages.transform'];
   await ctx.session.hook('context', async (event: any) => {
+    // 临时提取会话：输入只能是摘要材料，不注入 Pin，也不做自动采集。
+    if (captureSessions.has(event.sessionID)) return;
     // 先缓存未注入 Pin 的原始消息，供 capture 使用；简单上限防止长跑服务膨胀。
     if (!messageCache.has(event.sessionID) && messageCache.size >= 100) {
       const oldest = messageCache.keys().next().value;
@@ -245,7 +252,7 @@ export async function v2Setup(ctx: V2Context) {
             const typed = await ctx.session.context({ sessionID: event.sessionID });
             materials = captureMaterials(typed ?? []);
           } catch (error) {
-            console.error('[agent-memory] capture materials failed', error);
+            logError('capture materials failed', error);
           }
         }
         const outcome = await runAutoMemory({
@@ -277,7 +284,7 @@ export async function v2Setup(ctx: V2Context) {
           });
         }
       } catch (error) {
-        console.error('[agent-memory] auto memory failed', error);
+        logError('auto memory failed', error);
       }
     }
   });
@@ -289,15 +296,14 @@ export async function v2Setup(ctx: V2Context) {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           // v2 宿主实际发 session.compaction.ended（types.gen.d.ts）；旧名
           // session.compaction.* 一并兼容。
-          if (
-            typeof event?.type !== 'string' ||
-            !event.type.startsWith('session.compaction.')
-          ) {
+          if (typeof event?.type !== 'string' || !event.type.startsWith('session.compaction.')) {
             continue;
           }
           if (!event.type.endsWith('.ended')) continue;
           const sessionID = eventSessionID(event);
           if (!sessionID) continue;
+          // 临时提取会话不参与归档/递归采集。
+          if (captureSessions.has(sessionID)) continue;
           // 宿主会把同一事件重复广播给多个订阅者，按 event.id 去重。
           const eventId = typeof event?.id === 'string' ? event.id : '';
           if (eventId) {
@@ -337,7 +343,7 @@ export async function v2Setup(ctx: V2Context) {
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          console.error('[agent-memory] v2 event bridge failed', error);
+          logError('v2 event bridge failed', error);
         }
       }
     })();

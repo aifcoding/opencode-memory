@@ -137,6 +137,7 @@ English natural-language corrections are not auto-applied; use `memory_update` b
 - `capture.instructionsFile` replaces the bundled rules (no merge). The file is read on each run; its hash joins the idempotency key.
 - Instructions are user rules first, program constraints last; program constraints win on conflict.
 - Candidate titles/content/summary follow the source material language; they are not translated.
+- The extraction session denies tool execution, but tool definitions may still be visible to the model. If the model returns a tool-call instead of JSON, the run fails with `tool_call_instead_of_json` and writes no candidates. File paths in the material are references only; the extraction session cannot execute tools.
 
 ## Migration
 

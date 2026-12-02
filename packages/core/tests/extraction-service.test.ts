@@ -73,8 +73,14 @@ test('redacts credentials before generation and writes valid candidates', async 
 
 test('invalid json fails without writing candidates', async () => {
   const manager = fresh();
-  const generator = { async generate() { return { text: 'not json' }; } };
-  const result = await service(manager, generator).extract(request([message('u1', 'atlas 路径 /srv/atlas')]));
+  const generator = {
+    async generate() {
+      return { text: 'not json' };
+    },
+  };
+  const result = await service(manager, generator).extract(
+    request([message('u1', 'atlas 路径 /srv/atlas')]),
+  );
   expect(result.status).toBe('failed');
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
   manager.close();
@@ -87,14 +93,27 @@ test('candidates without evidence or with unknown evidence are kept (quality mov
       return {
         text: JSON.stringify({
           candidates: [
-            { title: '无证据', content: '这是一条没有证据的候选内容，长度足够但缺少引用。', type: 'fact', suggestedDomain: 'code' },
-            { title: '假证据', content: '这条候选引用了材料里不存在的句子，应该被丢弃。', type: 'fact', suggestedDomain: 'code', evidenceQuote: '材料里没有这句话' },
+            {
+              title: '无证据',
+              content: '这是一条没有证据的候选内容，长度足够但缺少引用。',
+              type: 'fact',
+              suggestedDomain: 'code',
+            },
+            {
+              title: '假证据',
+              content: '这条候选引用了材料里不存在的句子，应该被丢弃。',
+              type: 'fact',
+              suggestedDomain: 'code',
+              evidenceQuote: '材料里没有这句话',
+            },
           ],
         }),
       };
     },
   };
-  const result = await service(manager, generator).extract(request([message('u1', 'atlas 路径 /srv/atlas 已确认')]));
+  const result = await service(manager, generator).extract(
+    request([message('u1', 'atlas 路径 /srv/atlas 已确认')]),
+  );
   expect(result.status).toBe('completed');
   expect(result.candidateCount).toBe(2);
   manager.close();
@@ -137,7 +156,13 @@ test('model-report accepts the unknown role, host transcripts do not', async () 
   };
   const serviceUnderTest = service(manager, generator);
   const modelReport = [
-    { id: 'model-report', role: 'unknown' as const, text: 'probe 的端口是 18093', synthetic: false, origin: 'model-report' as const },
+    {
+      id: 'model-report',
+      role: 'unknown' as const,
+      text: 'probe 的端口是 18093',
+      synthetic: false,
+      origin: 'model-report' as const,
+    },
   ];
 
   const rejected = await serviceUnderTest.extract(request(modelReport));
@@ -208,10 +233,14 @@ test('idempotency key is content-based, not length-based', async () => {
   };
   const svc = service(manager, generator);
   const first = await svc.extract(
-    request([{ id: 'a', role: 'user', text: '记住 value-alpha', synthetic: false, origin: 'human' }]),
+    request([
+      { id: 'a', role: 'user', text: '记住 value-alpha', synthetic: false, origin: 'human' },
+    ]),
   );
   const second = await svc.extract(
-    request([{ id: 'a', role: 'user', text: '记住 value-beta', synthetic: false, origin: 'human' }]),
+    request([
+      { id: 'a', role: 'user', text: '记住 value-beta', synthetic: false, origin: 'human' },
+    ]),
   );
   expect(first.status).toBe('completed');
   expect(second.status).toBe('completed');
@@ -232,6 +261,22 @@ test('unknown generator errors are folded to a safe code', async () => {
   );
   expect(result.status).toBe('failed');
   expect(result.reason).toBe('generator_failed');
+  await manager.close();
+});
+
+test('tool-call output keeps its own failure reason', async () => {
+  const manager = fresh();
+  const generator = {
+    async generate() {
+      throw new Error('tool_call_instead_of_json');
+    },
+  };
+  const svc = service(manager, generator);
+  const result = await svc.extract(
+    request([{ id: 'a', role: 'user', text: '记住 value', synthetic: false, origin: 'human' }]),
+  );
+  expect(result.status).toBe('failed');
+  expect(result.reason).toBe('tool_call_instead_of_json');
   await manager.close();
 });
 
