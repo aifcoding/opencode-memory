@@ -10,7 +10,7 @@
     },
     "packages/core": {
       "name": "@aifcoding/memory-core",
-      "version": "0.6.1",
+      "version": "0.6.2",
       "dependencies": {
         "jieba-wasm": "^2.4.0",
       },
@@ -38,7 +38,7 @@
     },
     "packages/opencode": {
       "name": "@aifcoding/opencode-memory",
-      "version": "2.5.1",
+      "version": "2.5.2",
       "bin": {
         "memory-review": "./dist/cli.js",
       },
