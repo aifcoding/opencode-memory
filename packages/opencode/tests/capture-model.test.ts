@@ -67,7 +67,7 @@ test('capture configures isolation and model before generating with user rules',
   ]);
   expect(promptText).toContain('只收录与 PROBE 有关的事实。');
   expect(promptText).toContain('【程序附加约束');
-  expect(String(result)).toContain('候选');
+  expect(String(result)).toContain('未发现值得长期保存');
 });
 
 test('unreadable rules file fails without creating a session', async () => {

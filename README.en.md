@@ -186,7 +186,7 @@ Configuration comes from `~/.config/opencode/agent-memory.jsonc` (or `.json`), w
 | `capture.agent` | `string` | none | **Deprecated**: startup migration error; use `capture.model` |
 | `capture.trustRoleAsOrigin` | `boolean` | `false` | v1 compatibility only: v1 cannot enforce tool isolation, so extraction fails closed; this switch does not change the outcome |
 | `capture.maxCandidates` | `number` | `8` | Maximum candidates per run (1..20) |
-| `capture.autoApprove` | `boolean` | `false` | When `true`, extracted candidates are approved immediately (`trust=high`, recallable, marked verified, excluded from C1 auto-correction, pinnable). Requires 2.5.0+; 2.4.0 and earlier use a strict `capture` schema and reject this field |
+| `capture.autoApprove` | `boolean` | `false` | When `true`, extracted candidates are approved immediately (`trust=high`, recallable, source-labeled in recall, excluded from C1 auto-correction, pinnable). Requires 2.5.0+; 2.4.0 and earlier use a strict `capture` schema and reject this field |
 | `autoCapture.enabled` | `boolean` | `true` | Execute explicit memory instructions only (`记住/Remember:`); other content is not captured |
 | `autoCapture.mode` | `'on' \| 'shadow'` | `'on'` | `shadow` generates candidates without writing; it still advances the session cursor and records no decisions |
 | `autoCapture.maxWritesPerTurn` | `number` | `3` | Maximum writes per turn (0..10) |
@@ -194,7 +194,7 @@ Configuration comes from `~/.config/opencode/agent-memory.jsonc` (or `.json`), w
 | `autoRecall.maxItems` | `number` | `3` | Maximum injected memories (1..10) |
 | `autoRecall.maxCharacters` | `number` | `300` | Character budget for the injected block (50..1200, fences included); applies to `auto` only, `hint` is a fixed prompt |
 
-Capture adds model cost and processes session content. It is disabled by default; with `capture.autoApprove=false`, candidates do not participate in recall, Pin, or injection before approval. With `capture.autoApprove=true`, extracted results are written directly with `trust=high` (marked verified) and skip approval.
+Capture adds model cost and processes session content. It is disabled by default; with `capture.autoApprove=false`, candidates do not participate in recall, Pin, or injection before approval. With `capture.autoApprove=true`, extracted results are written directly with `trust=high` and skip approval; recall labels the source instead of claiming verification.
 
 `capture` and `autoCapture` are independent paths. `capture` is disabled by default and creates pending `memory_candidates` for approval. In v2, `autoCapture` is enabled by default and writes directly to `memories` without candidate approval; these entries can immediately participate in retrieval and automatic recall, while remaining marked `origin=agent`, `trust=low`. Credential filtering only rejects input matching the implemented rules; it cannot detect every secret. Do not enter or store credentials. Automatically recalled content may be sent to your model provider when using a remote model.
 

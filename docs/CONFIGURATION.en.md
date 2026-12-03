@@ -90,7 +90,7 @@ Config directory: `$XDG_CONFIG_HOME/opencode` or `$HOME/.config/opencode`.
 | `capture.model` | `object` | none | `{provider, model, variant?}`; host default when omitted; a configured but unavailable model fails |
 | `capture.instructionsFile` | `string` | none | Absolute path to rules markdown; unreadable/empty/oversized fails |
 | `capture.maxCandidates` | `number` | `8` | Max candidates per run (1..20) |
-| `capture.autoApprove` | `boolean` | `false` | `true`: approve extracted candidates immediately (`trust=high`, recallable, marked verified, excluded from C1 auto-correction, pinnable). **Requires 2.5.0+**; 2.4.0 and earlier use a strict `capture` schema and reject the field |
+| `capture.autoApprove` | `boolean` | `false` | `true`: approve extracted candidates immediately (`trust=high`, recallable, source-labeled in recall (user / Agent memory), not marked verified, excluded from C1 auto-correction, pinnable). **Requires 2.5.0+**; 2.4.0 and earlier use a strict `capture` schema and reject the field |
 | `autoUpdate` | `boolean` | `true` | Refresh the adapter cache at startup |
 
 ## TUI commands (generated on first load)

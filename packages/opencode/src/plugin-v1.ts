@@ -275,6 +275,8 @@ async function captureMessages(
     logError('Capture extraction failed', new Error(outcome.reason ?? 'failed'));
   }
   if (outcome.status === 'completed') {
+    // 0 条是正常结果：没有值得长期保存的内容，不要引导用户去审批空列表。
+    if (outcome.candidateCount === 0) return '本次未发现值得长期保存的内容。';
     const created = outcome.approvedCount ?? 0;
     const linked = outcome.linkedCount ?? 0;
     const failed = outcome.failedCount ?? 0;

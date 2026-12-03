@@ -131,7 +131,7 @@ $HOME/.config/opencode
 | `capture.model` | `object` | 未配置 | `{provider, model, variant?}`；未配置用宿主默认模型；配置后不可用即失败，不回退 |
 | `capture.instructionsFile` | `string` | 未配置 | 用户规则 md 的本地绝对路径；读不到/为空/超限即失败 |
 | `capture.maxCandidates` | `number` | `8` | 单次最多候选（1..20） |
-| `capture.autoApprove` | `boolean` | `false` | `true` 时提取完直接批准入库（`trust=high`，立即可召回，标注「已核实」，不进入 C1 自动纠正，可 Pin）；`false` 保持待审 + 每轮提示。**需 2.5.0+**：2.4.0 及更早的 `capture` 为 strict，包含该字段会拒绝加载 |
+| `capture.autoApprove` | `boolean` | `false` | `true` 时提取完直接批准入库（`trust=high`，立即可召回，召回时只标注来源（用户保存 / Agent 记忆），不声称已核实，不进入 C1 自动纠正，可 Pin）；`false` 保持待审 + 每轮提示。**需 2.5.0+**：2.4.0 及更早的 `capture` 为 strict，包含该字段会拒绝加载 |
 | `capture.target` | `object` | 未配置 | **已弃用**：`model` 自动映射为 `capture.model`；`agent` 启动报迁移错误 |
 | `capture.agent` | `string` | 未配置 | **已弃用**：启动报迁移错误，改用 `capture.model` |
 | `capture.trustRoleAsOrigin` | `boolean` | `false` | 仅 v1 兼容保留：v1 无法强制工具隔离，提取 fail-closed 拒绝 |

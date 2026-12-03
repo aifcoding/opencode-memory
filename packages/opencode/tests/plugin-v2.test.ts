@@ -489,3 +489,50 @@ test('v2 enabled extraction falls back to invalid_json for reference-like marker
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('v2 enabled extraction reports empty result without asking for review', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'opencode-memory-v2-empty-'));
+  const tools: Record<string, any> = {};
+  const ctx: any = {
+    options: {
+      dbPath: join(dir, 'test.db'),
+      autoUpdate: false,
+      capture: { enabled: true, onCompaction: true },
+    },
+    tool: {
+      async transform(fn: (editor: any) => void) {
+        fn({
+          add(tool: any) {
+            tools[tool.name] = tool;
+          },
+        });
+      },
+    },
+    session: {
+      async hook() {},
+      async context({ sessionID }: { sessionID: string }) {
+        return sessionID === 's1' ? [{ type: 'user', id: 'm1', text: '记住 x' }] : [];
+      },
+      async create() {
+        return { id: 'child' };
+      },
+      async update() {
+        return undefined;
+      },
+      async switchAgent() {},
+      async generate() {
+        return { text: '{"candidates":[]}' };
+      },
+      async remove() {},
+    },
+    event: { async *subscribe() {} },
+  };
+  const cleanup = await v2Setup(ctx);
+  try {
+    const result = await tools.memory_capture.execute({}, { sessionID: 's1', messageID: 'm1' });
+    expect(result.content[0].text).toContain('未发现值得长期保存');
+  } finally {
+    await cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

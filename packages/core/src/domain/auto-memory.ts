@@ -1,4 +1,4 @@
-import type { MemoryType, ScopeRef } from './types.js';
+import type { MemoryType, Origin, ScopeRef } from './types.js';
 
 export const AUTO_CAPTURE_MODES = ['off', 'shadow', 'on'] as const;
 export type AutoCaptureMode = (typeof AUTO_CAPTURE_MODES)[number];
@@ -113,6 +113,8 @@ export interface AutoRecallItem {
   title: string;
   summary: string;
   trust: string;
+  /** 记忆来源：user / agent / compact；召回行只标来源，不声称已核实。 */
+  origin?: string;
   /** 自动采集产生的条目（召回行会标注来源）。 */
   auto?: boolean;
 }
