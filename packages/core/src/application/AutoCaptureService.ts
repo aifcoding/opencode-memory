@@ -425,21 +425,25 @@ function buildCandidate(
 ): AutoCandidate | undefined {
   const title = normalizeTitle(titleBase || entityKey(text) || text.slice(0, 40));
   if (!title) return undefined;
-  const content = [
-    `结论：${text}`,
-    `规则：${rule}（信号 ${signal}）`,
-    structured.length > 0 ? `结构化值：${structured.join(' | ')}` : undefined,
-    '状态：未确认（自动采集，待核实）',
-    `时间：${new Date(now).toISOString()}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  // 显式保存是用户指令：正文保持原话、不带自动采集元信息，也不打 auto 标签。
+  const explicit = rule === 'E1';
+  const content = explicit
+    ? text
+    : [
+        `结论：${text}`,
+        `规则：${rule}（信号 ${signal}）`,
+        structured.length > 0 ? `结构化值：${structured.join(' | ')}` : undefined,
+        '状态：未确认（自动采集，待核实）',
+        `时间：${new Date(now).toISOString()}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
   return {
     title,
     content,
     summary: text.replace(/\s+/g, ' ').slice(0, 120),
     type: signal === 'decision' ? 'decision' : 'fact',
-    tags: ['auto', `auto:${signal}`, `auto:rule:${rule}`, entityTagOf(text)],
+    tags: explicit ? [] : ['auto', `auto:${signal}`, `auto:rule:${rule}`, entityTagOf(text)],
     signal,
     entityTag: entityTagOf(text),
     rule,
@@ -503,25 +507,52 @@ function routeCorrection(text: string, ctx: RouterContext): AutoRoutedUnit | und
     const fieldMatches = fieldTokens.some((token) => tokens.includes(token));
     return entityMatches && fieldMatches;
   });
-  if (matches.length > 1 && oldValue) {
-    const narrowed = matches.filter((entry) => hasBoundedValue(entry.content, oldValue));
-    if (narrowed.length === 1) matches.splice(0, matches.length, narrowed[0]!);
-  }
-  if (matches.length !== 1) {
+  // 先按旧值收敛，再按信任挑目标：否则 user/high 的旧值会被 agent/low 的新值抢走。
+  if (matches.length === 0) {
     return {
       rule: 'C2',
       text,
       candidate: buildCandidate(text, 'C2', 'correction', ctx.now, key),
-      reason: matches.length === 0 ? 'no target' : 'multiple targets',
+      reason: 'no target',
     };
   }
-  const target = matches[0]!;
-  if (target.origin !== 'agent' || target.trust !== 'low') {
+  let candidates = matches;
+  if (oldValue) {
+    const narrowed = candidates.filter((entry) => hasBoundedValue(entry.content, oldValue));
+    if (narrowed.length === 0) {
+      return {
+        rule: 'C2',
+        text,
+        candidate: buildCandidate(text, 'C2', 'correction', ctx.now, key),
+        // 多目标时无法判断用户指哪个；单目标才是旧值不符。
+        reason: candidates.length > 1 ? 'multiple targets' : 'old value mismatch',
+      };
+    }
+    candidates = narrowed;
+  }
+  const autoMatches = candidates.filter(
+    (entry) => entry.origin === 'agent' && entry.trust === 'low',
+  );
+  if (autoMatches.length > 0) candidates = autoMatches;
+  if (candidates.length !== 1) {
     return {
       rule: 'C2',
       text,
       candidate: buildCandidate(text, 'C2', 'correction', ctx.now, key),
-      reason: 'target not auto low-trust',
+      reason: candidates.length === 0 ? 'no target' : 'multiple targets',
+    };
+  }
+  const target = candidates[0]!;
+  if (target.origin !== 'agent' || target.trust !== 'low') {
+    const reason =
+      target.origin === 'user' && target.trust === 'high'
+        ? 'target user high; use memory_update by id'
+        : 'target not correctable';
+    return {
+      rule: 'C2',
+      text,
+      candidate: buildCandidate(text, 'C2', 'correction', ctx.now, key),
+      reason,
     };
   }
   if (oldValue && !hasBoundedValue(target.content, oldValue)) {
@@ -666,6 +697,13 @@ function statementGate(text: string): string | undefined {
   return undefined;
 }
 
+const TARGET_RELATED_CORRECTION_REASONS = new Set([
+  'old value mismatch',
+  'multiple targets',
+  'target user high; use memory_update by id',
+  'target not correctable',
+]);
+
 function routeUnit(text: string, ctx: RouterContext): AutoRoutedUnit {
   const trimmed = text.trim();
 
@@ -673,20 +711,43 @@ function routeUnit(text: string, ctx: RouterContext): AutoRoutedUnit {
   if (isNegatedSave(trimmed)) return dropped('N', text, 'negated save');
 
   // 1) 明确纠正：只有带明确记忆意图的纠正才更新既有条目；聊天里的普通纠正不碰记忆。
+  // 整句先识别纠正（保留「记住：」前缀提供的纠正意图）；只拦截"已匹配目标但无法安全更新"。
   const correction = routeCorrection(text, ctx);
   if (correction?.rule === 'C1') return correction;
+  if (
+    correction?.rule === 'C2' &&
+    TARGET_RELATED_CORRECTION_REASONS.has(correction.reason ?? '')
+  ) {
+    return correction;
+  }
 
   // 2) 显式保存：中文 `记住…` 或英文 `Remember: …` / `Save to memory: …`。
   //    不评价价值、不降候选、不按问句/长度拒绝。
   const saveBody = matchExplicitSave(text);
   if (saveBody !== undefined) {
     const body = saveBody.trim();
+    // 「记住：X 改成 Y」本质是纠正：先按纠正路由，命中 user/high 时提示而不是新增。
+    const bodyCorrection = routeCorrection(body, ctx);
+    if (bodyCorrection?.rule === 'C1') return bodyCorrection;
+    if (
+      bodyCorrection?.rule === 'C2' &&
+      TARGET_RELATED_CORRECTION_REASONS.has(bodyCorrection.reason ?? '')
+    ) {
+      return bodyCorrection;
+    }
     // 纯指代：中文可尝试唯一上下文；英文不做消解，直接要求补全。
     if ((isDeicticOnly(body) || DEICTIC_EN.test(body)) && !hasStructuredValue(body)) {
       const resolved = resolveDeictic(ctx);
       if (!resolved) return dropped('N', text, 'deictic save needs clarification');
-      const candidate = buildCandidate(resolved, 'E1', 'explicit', ctx.now);
-      if (candidate && PREFERENCE.test(resolved)) candidate.type = 'preference';
+      if (CREDENTIAL_ASSIGNMENT_ONLY.test(resolved) && !ENV_REF.test(resolved)) {
+        return dropped('N', text, 'credential-only save');
+      }
+      const redacted = redactCredentialText(resolved);
+      if (redacted.hits > 0 && isCredentialOnlyResidue(redacted.text)) {
+        return dropped('N', text, 'credential-only save');
+      }
+      const candidate = buildCandidate(redacted.text, 'E1', 'explicit', ctx.now);
+      if (candidate && PREFERENCE.test(redacted.text)) candidate.type = 'preference';
       return { rule: 'E1', text, candidate };
     }
     if (!body || /^[\p{P}\s]+$/u.test(body)) {
@@ -782,6 +843,8 @@ export function extractCandidates(input: AutoCaptureInput): AutoCandidate[] {
 
 /** 只剥离本条自动生成的尾部时间戳元数据，用户正文里的「时间：…」原样保留。 */
 function stableContent(content: string): string {
+  // 只剥离自动采集追加的尾部时间；用户正文里的「时间：…Z」必须保留。
+  if (!content.includes('状态：未确认（自动采集，待核实）')) return content.trim();
   return content
     .replace(/\n?时间：\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*$/, '')
     .trim();
@@ -841,9 +904,9 @@ export class AutoCaptureService {
     }
 
     const existing = await this.manager.listMemories({ scope: input.scope, limit: 200 });
-    const autoEntries = existing.filter(
-      (entry) => entry.origin === 'agent' && entry.trust === 'low',
-    );
+    // 纠正匹配需要看到 user/high 目标（用于给"未自动更新"提示）；
+    // C1 自身仍只更新 agent/low（由 routeCorrection 判定）。
+    const autoEntries = existing;
     const routed: AutoCaptureResult = {
       ...routeText({ ...input, autoEntries }),
       written: 0,
@@ -855,7 +918,8 @@ export class AutoCaptureService {
     if (this.config.mode === 'shadow') return routed;
 
     const byTitle = new Map<string, MemoryEntry>();
-    for (const entry of autoEntries) byTitle.set(normalizeTitle(entry.title), entry);
+    // 不能只看 auto 低信任条目：显式保存写的是 user/high，同标题冲突和幂等也要覆盖它们。
+    for (const entry of existing) byTitle.set(normalizeTitle(entry.title), entry);
 
     let used = 0;
     for (const unit of routed.direct) {
@@ -891,9 +955,19 @@ export class AutoCaptureService {
         }
 
         const hit = byTitle.get(candidate.title);
-        if (hit && stableContent(hit.content) === stableContent(candidate.content)) {
-          routed.skipped.push(`${candidate.title}: unchanged`);
-          continue;
+        if (hit) {
+          // E1 是用户正文：必须精确比较，不能剥离用户自己的时间行；
+          // 同内容重放给「已存在」反馈，而不是静默 unchanged。
+          const same =
+            unit.rule === 'E1'
+              ? hit.content.trim() === candidate.content.trim()
+              : stableContent(hit.content) === stableContent(candidate.content);
+          if (same) {
+            routed.skipped.push(
+              `${candidate.title}: ${unit.rule === 'E1' ? 'already exists' : 'unchanged'}`,
+            );
+            continue;
+          }
         }
         if (hit) {
           // 标题不是身份键：同标题不同正文不覆盖既有记忆，换唯一标题新建，显式保存必须落地。
@@ -912,8 +986,8 @@ export class AutoCaptureService {
             type: candidate.type,
             tags: candidate.tags,
             scope: input.scope,
-            origin: 'agent',
-            trust: 'low',
+            origin: unit.rule === 'E1' ? 'user' : 'agent',
+            trust: unit.rule === 'E1' ? 'high' : 'low',
           });
           routed.createdIds.push(entry.id);
           routed.written += 1;
@@ -929,14 +1003,18 @@ export class AutoCaptureService {
           type: candidate.type,
           tags: candidate.tags,
           scope: input.scope,
-          origin: 'agent',
-          trust: 'low',
+          origin: unit.rule === 'E1' ? 'user' : 'agent',
+          trust: unit.rule === 'E1' ? 'high' : 'low',
         });
         routed.createdIds.push(entry.id);
         routed.written += 1;
         byTitle.set(candidate.title, entry);
         used += 1;
       } catch (error) {
+        if (error instanceof Error && error.name === 'DuplicateMemoryError') {
+          routed.skipped.push(`${candidate.title}: already exists`);
+          continue;
+        }
         routed.skipped.push(
           `${candidate.title}: ${error instanceof Error ? error.message : 'write failed'}`,
         );

@@ -31,7 +31,7 @@
 | D4 | 嵌入 | 默认关闭，`EmbeddingProvider` 接口 | 规划中 |
 | D5 | 分词 | 单方法 `Tokenizer` 接口；默认 jieba-wasm；写入和查询共用同一实例 | 已实现 |
 | D6 | 上下文注入 | `messages.transform` 消息末尾注入（ephemeral） | 已实现 |
-| D7 | 信任分级 | trust=high/low，入口决定 | 部分（手动 user/high；自动采集 agent/low；未做升级审批） |
+| D7 | 信任分级 | trust=high/low，入口决定 | 部分（手动与显式保存 user/high；弱自动 agent/low；未做升级审批） |
 | D8 | Pin 策略 | 仅显式 pin；full/summary 双模式 + 按渲染长度配额、`BEGIN IMMEDIATE` 原子校验与更新 | 已实现 |
 | D9 | 作用域 | scope + scope_key | 部分（自动记忆统一 global/default；MCP 使用固定 project） |
 | D10 | 迁移 | 版本化顺序迁移；`BEGIN IMMEDIATE` 取写锁后单事务内完成校验/迁移/记录 | 已实现 |
@@ -40,7 +40,7 @@
 | D13 | 召回语义 | 无匹配返回空；结果带 id+score | 已实现 |
 | D14 | 多源检索缝 | 只读 `MemorySource[]` fan-out | 规划中 |
 | D15 | 身份键 | project 用 `realpath`/安装 UUID | 规划中 |
-| D16 | 自动写入（v2） | 记忆指令执行器：只处理显式保存与明确纠正；行为规则需显式保存；显式保存立即直写（整条消息一条记忆，正文保真、不按问句/长度筛选，同标题不同正文新建唯一标题条目）；明确纠正需带明确意图、唯一目标+旧值+CAS 更新并只存新值；隐式采集（S1/D1/D2/E2/Q）已删除，规则层不产候选；显式指令不受 maxWritesPerTurn 截断；失败明确反馈，不静默转候选 | 实现中（本地源码未发布） |
+| D16 | 自动写入（v2） | 记忆指令执行器：只处理显式保存与明确纠正；行为规则需显式保存；显式保存立即直写（整条消息一条记忆，正文保真、不按问句/长度筛选，同标题不同正文尽力生成唯一标题条目（标题不是身份键））；明确纠正需带明确意图、唯一目标+旧值+CAS 更新并只存新值；隐式采集（S1/D1/D2/E2/Q）已删除，规则层不产候选；显式指令不受 maxWritesPerTurn 截断；失败明确反馈，不静默转候选 | 实现中（本地源码未发布） |
 | D17 | 自动召回（v2） | 默认 `auto`；服务支持多 scope，当前适配器使用 `global/default`；FTS + 标题准入 + 预算；注入消息末尾、不落库；缓存按依赖指纹失效 | 部分（无 embedding，阈值未标定） |
 
 **Core 已实现**：MemoryManager、MemoryStore 端口、Tokenizer 注入、SQLite/FTS5 存储与检索、显式 pin + 配额、软删去重、CAS 乐观锁、WAL + 写重试、顺序迁移。
@@ -404,7 +404,7 @@ query
 
 边界与限制（下列含已实现的现状说明与未实现项；勿据此做超出事实的安全承诺）：
 
-- 信任策略按入口区分：手动 `memory_store` 为 `origin=user`/`trust=high`；自动采集直写部分为 `origin=agent`/`trust=low`，其余信号只写入待审批候选（复用候选表与审核流程）；`capture` 候选默认需审批；`capture.autoApprove=true` 时提取结果直接以 `trust=high` 入库（选择项，文档标注后果）；低信任内容固定时返回 `trust_denied`；未做多来源分级与升级审批
+- 信任策略按入口区分：手动 `memory_store` 与显式「记住…」为 `origin=user`/`trust=high`；C1 纠正为 `origin=agent`/`trust=low`；C1 不自动改 `user/high`，重复内容/未应用的纠正给出提示；其余信号只写入待审批候选；`capture` 候选默认需审批；`capture.autoApprove=true` 时提取结果直接以 `trust=high` 入库；低信任内容固定时返回 `trust_denied`；未做多来源分级与升级审批
 - 部分入口（`capture`、`autoCapture`）有规则式凭据扫描，非全局完整检测；未做统一日志脱敏
 - 召回/固定的内容会进入模型上下文；若使用远程模型提供商，内容可能随请求发送给该提供商
 

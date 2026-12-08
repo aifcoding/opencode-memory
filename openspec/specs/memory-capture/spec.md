@@ -71,6 +71,25 @@ TBD - created by archiving change 2026-09-13-safe-assisted-memory-capture. Updat
 - **WHEN** Adapter 无法确认某条消息是用户或助手自然语言
 - **THEN** 该消息默认不进入提取输入
 
+### Requirement: 显式保存的信任与反馈
+
+系统 SHALL 将用户显式保存写入 `origin=user`、`trust=high`，正文为去掉保存指令并脱敏后的内容，不附加自动采集元信息或 `auto` 标签。同内容已存在时 SHALL 提示而不重复写入。对 `user/high` 条目的自然语言纠正 SHALL NOT 自动按标题更新，SHALL 提示用户确认后按 id 使用 `memory_update`。C1 自动纠正 SHALL 仅作用于 `origin=agent`、`trust=low` 的条目。
+
+#### Scenario: 显式保存
+
+- **WHEN** 用户说「请记住：…」
+- **THEN** 写入 `user/high`，正文去掉保存指令并脱敏；不打 `auto*` 标签；不自动 Pin
+
+#### Scenario: 重复内容
+
+- **WHEN** 再次保存相同内容
+- **THEN** 提示同内容已存在，不重复写入
+
+#### Scenario: 纠正 user/high
+
+- **WHEN** 用户对 `user/high` 条目的字段说「改成…」
+- **THEN** 不自动更新，提示按 id 使用 `memory_update`
+
 ### Requirement: 严格提取范围
 
 提取 Agent SHALL 只提出稳定偏好、项目约定、已确认决策、可复用根因和重复工作流程，并遵守 Do NOT Capture 清单。

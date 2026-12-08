@@ -135,6 +135,8 @@ export interface AutoMemoryResult {
   recalled: number;
   /** 规则采集被来源准入拦下时的原因（便于观察适配缺失）。 */
   captureSkipped?: string;
+  /** 需要让模型转告用户的采集提示（重复内容/纠正未自动更新等）。 */
+  notice?: string;
 }
 
 const CURSOR_KEY = 'auto:cursor';
@@ -222,6 +224,24 @@ export async function runAutoMemory(input: AutoMemoryInput): Promise<AutoMemoryR
           result.captured = outcome.written + outcome.updated;
           result.proposed = outcome.pendingCreated;
           if (outcome.skipped.length > 0) result.captureSkipped = outcome.skipped[0];
+          if (outcome.skipped.some((reason) => reason.includes('already exists'))) {
+            result.notice =
+              '同内容记忆已存在，未重复写入；如需固定或修改，请按 id 使用 memory_pin / memory_update。';
+          }
+          const correction = outcome.dropped.find(
+            (unit) =>
+              unit.reason === 'no target' ||
+              unit.reason === 'target not auto low-trust' ||
+              unit.reason === 'target user high; use memory_update by id' ||
+              unit.reason === 'target not correctable' ||
+              unit.reason === 'multiple targets' ||
+              unit.reason === 'old value mismatch',
+          );
+          if (correction) {
+            const text =
+              '未自动更新记忆：未找到唯一可安全更新的目标。请确认后按 id 使用 memory_update。';
+            result.notice = result.notice ? `${result.notice}\n${text}` : text;
+          }
           createdIds = outcome.createdIds;
           await input.manager.setContextValue({
             contextKey: input.sessionID,

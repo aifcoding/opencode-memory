@@ -269,6 +269,17 @@ export async function v2Setup(ctx: V2Context) {
         if (outcome.inject) {
           event.messages.push({ role: 'user', content: [{ type: 'text', text: outcome.inject }] });
         }
+        if (outcome.notice) {
+          event.messages.push({
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `<mem_block role="notice" source="capture-notice">\n${outcome.notice}\n</mem_block>`,
+              },
+            ],
+          });
+        }
         if (outcome.pending === 0) {
           pendingNotice.delete(event.sessionID);
         } else if (pendingNotice.get(event.sessionID) !== outcome.pending) {

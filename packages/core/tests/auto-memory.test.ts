@@ -67,8 +67,9 @@ test('E1 explicit save of a plain fact is written directly', async () => {
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(1);
   expect(list[0]!.content).toContain('10.0.0.5:3306');
-  expect(list[0]!.tags).toContain('auto:explicit');
-  expect(list[0]!.tags).toContain('auto:rule:E1');
+  expect(list[0]!.origin).toBe('user');
+  expect(list[0]!.trust).toBe('high');
+  expect(list[0]!.tags).toEqual([]);
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
 });
 
@@ -125,7 +126,7 @@ test('rejects credentials before writing', () => {
   ).toHaveLength(0);
 });
 
-test('direct writes carry agent origin, low trust and rule tags', async () => {
+test('E1 direct writes are user/high without auto tags', async () => {
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
   const result = await service.capture({ current: { text: '记住，测试库在 10.0.0.5:3306', origin: 'human' }, scope });
   expect(result.written).toBe(1);
@@ -133,10 +134,10 @@ test('direct writes carry agent origin, low trust and rule tags', async () => {
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(1);
   const entry = list[0]!;
-  expect(entry.origin).toBe('agent');
-  expect(entry.trust).toBe('low');
+  expect(entry.origin).toBe('user');
+  expect(entry.trust).toBe('high');
   expect(entry.type).toBe('fact');
-  expect(entry.tags).toEqual(expect.arrayContaining(['auto', 'auto:explicit', 'auto:rule:E1']));
+  expect(entry.tags).toEqual([]);
   expect(entry.content).toContain('10.0.0.5:3306');
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
 });
@@ -186,21 +187,26 @@ test('never overwrites a user-authored memory', async () => {
   expect(snapshotOf(await readFound(manual.id))).toEqual(snapshotOf(manual));
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(2);
-  expect(list.filter((entry) => entry.origin === 'user')).toHaveLength(1);
+  expect(list.filter((entry) => entry.origin === 'user')).toHaveLength(2);
+  expect(new Set(list.map((entry) => entry.title)).size).toBe(list.length);
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
 });
 
 test('C1 updates the unique matching low-trust target in place', async () => {
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
-  await service.capture({ current: { text: '记住：staging.redis.endpoint=redis.internal:6379', origin: 'human' }, scope });
-  const [target] = await manager.listMemories({ scope });
-  expect(target).toBeDefined();
-  expect(target!.revision).toBe(1);
+  const target = await manager.storeMemory({
+    title: 'staging.redis.endpoint',
+    content: '结论：staging.redis.endpoint=redis.internal:6379',
+    scope,
+    origin: 'agent',
+    trust: 'low',
+  });
+  expect(target.revision).toBe(1);
 
   const correction = '更正：staging.redis.endpoint 不是 redis.internal:6379，是 redis.internal:6380';
-  const routed = routeText({ current: { text: correction, origin: 'human' }, scope, autoEntries: [target!] });
+  const routed = routeText({ current: { text: correction, origin: 'human' }, scope, autoEntries: [target] });
   expect(routed.rules).toEqual({ C1: 1 });
-  expect(routed.direct[0]!.targetId).toBe(target!.id);
+  expect(routed.direct[0]!.targetId).toBe(target.id);
 
   const result = await service.capture({ current: { text: correction, origin: 'human' }, scope });
   expect({
@@ -211,7 +217,7 @@ test('C1 updates the unique matching low-trust target in place', async () => {
 
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(1);
-  expect(list[0]!.id).toBe(target!.id);
+  expect(list[0]!.id).toBe(target.id);
   expect(list[0]!.revision).toBe(2);
   expect(list[0]!.content).toContain('redis.internal:6380');
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
@@ -219,10 +225,14 @@ test('C1 updates the unique matching low-trust target in place', async () => {
 
 test('refreshes summary when updating', async () => {
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
-  await service.capture({ current: { text: '记住：test.port=18080', origin: 'human' }, scope });
-  const [created] = await manager.listMemories({ scope });
-  expect(created).toBeDefined();
-  expect(created!.revision).toBe(1);
+  const created = await manager.storeMemory({
+    title: 'test.port',
+    content: '结论：test.port=18080',
+    scope,
+    origin: 'agent',
+    trust: 'low',
+  });
+  expect(created.revision).toBe(1);
 
   const result = await service.capture({ current: { text: 'test.port 改成 18081', origin: 'human' }, scope });
   expect({
@@ -288,7 +298,7 @@ test('recalls relevant memory and excludes given ids', async () => {
   });
   expect(first.items.length).toBe(1);
   expect(first.text).toContain('source="auto-recall"');
-  expect(first.text).toContain('低信任');
+  expect(first.text).toContain('用户保存');
 
   const second = await recall.recall({
     query: 'redis endpoint',
@@ -455,21 +465,12 @@ test('never overwrites user or high-trust memories that share the direct-write t
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
   const first = await service.capture({ current: { text, origin: 'human' }, scope });
   expect({ written: first.written, updated: first.updated }).toEqual({ written: 1, updated: 0 });
-  const autoLowBefore = (await manager.listMemories({ scope })).filter(
-    (entry) => entry.origin === 'agent' && entry.trust === 'low' && entry.title === title,
-  );
-  expect(autoLowBefore).toHaveLength(1);
-  const autoSnapshot = snapshotOf(autoLowBefore[0]!);
 
   const second = await service.capture({
     current: { text: '记住：db-x.endpoint=http://127.0.0.1:18093', origin: 'human' },
     scope,
   });
-  expect({
-    written: second.written,
-    updated: second.updated,
-    pendingCreated: second.pendingCreated,
-  }).toEqual({ written: 1, updated: 0, pendingCreated: 0 });
+  expect({ written: second.written, updated: second.updated }).toEqual({ written: 1, updated: 0 });
 
   const presetAfter = [
     snapshotOf(await readFound(userHigh.id)),
@@ -478,16 +479,15 @@ test('never overwrites user or high-trust memories that share the direct-write t
   ];
   expect(presetAfter).toEqual(presets);
 
-  const autoLow = (await manager.listMemories({ scope })).filter(
-    (entry) => entry.origin === 'agent' && entry.trust === 'low' && entry.title === title,
+  const list = await manager.listMemories({ scope });
+  expect(list).toHaveLength(5);
+  const added = list.filter(
+    (entry) => entry.content.includes('18092') || entry.content.includes('18093'),
   );
-  expect(autoLow).toHaveLength(1);
-  expect(snapshotOf(autoLow[0]!)).toEqual(autoSnapshot);
-  const added = (await manager.listMemories({ scope })).find(
-    (entry) => entry.title === `${title} 2`,
-  );
-  expect(added).toBeDefined();
-  expect(added!.content).toContain('18093');
+  expect(added).toHaveLength(2);
+  expect(added.every((entry) => entry.origin === 'user' && entry.trust === 'high')).toBe(true);
+  expect(new Set(added.map((entry) => entry.title)).size).toBe(2);
+  expect(added.every((entry) => entry.title !== 'db-x.endpoint')).toBe(true);
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
 });
 
@@ -502,10 +502,10 @@ test('C1 never updates a user or high-trust target and drops the correction', as
   });
   const correction = '更正：billing.gateway.endpoint 不是 redis.internal:6379，是 redis.internal:6380';
   const routed = routeText({ current: { text: correction, origin: 'human' }, scope, autoEntries: [manual] });
-  expect(routed.rules).toEqual({ N: 1 });
+  expect(routed.rules).toEqual({ C2: 1 });
   expect(routed.direct).toHaveLength(0);
   expect(routed.pending).toHaveLength(0);
-  expect(routed.dropped[0]!.reason).toBe('target not auto low-trust');
+  expect(routed.dropped[0]!.reason).toBe('old value mismatch');
 
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
   const result = await service.capture({ current: { text: correction, origin: 'human' }, scope });
@@ -582,7 +582,7 @@ test('C2 does not overwrite when the old value does not match', async () => {
   });
   const correction = '更正：staging.redis.endpoint 不是 redis.internal:9999，是 redis.internal:6380';
   const routed = routeText({ current: { text: correction, origin: 'human' }, scope, autoEntries: [target] });
-  expect(routed.rules).toEqual({ N: 1 });
+  expect(routed.rules).toEqual({ C2: 1 });
   expect(routed.direct).toHaveLength(0);
   expect(routed.pending).toHaveLength(0);
   expect(routed.dropped[0]!.reason).toBe('old value mismatch');
@@ -618,7 +618,7 @@ test('C2 refuses to choose between multiple matching targets', async () => {
   });
   const correction = '更正：staging.redis.endpoint 不是 redis.internal:6379，是 redis.internal:6380';
   const routed = routeText({ current: { text: correction, origin: 'human' }, scope, autoEntries: [first, second] });
-  expect(routed.rules).toEqual({ N: 1 });
+  expect(routed.rules).toEqual({ C2: 1 });
   expect(routed.direct).toHaveLength(0);
   expect(routed.pending).toHaveLength(0);
   expect(routed.dropped[0]!.reason).toBe('multiple targets');
@@ -680,14 +680,18 @@ test('S2 bare values are dropped from both stores', async () => {
 
 test('E1 wrapping a correction does not bypass C1', async () => {
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
-  await service.capture({ current: { text: '记住：staging.redis.endpoint=redis.internal:6379', origin: 'human' }, scope });
-  const [target] = await manager.listMemories({ scope });
-  expect(target).toBeDefined();
+  const target = await manager.storeMemory({
+    title: 'staging.redis.endpoint',
+    content: '结论：staging.redis.endpoint=redis.internal:6379',
+    scope,
+    origin: 'agent',
+    trust: 'low',
+  });
 
   const text = '记住：staging.redis.endpoint 不是 redis.internal:6379，是 redis.internal:6380';
-  const routed = routeText({ current: { text, origin: 'human' }, scope, autoEntries: [target!] });
+  const routed = routeText({ current: { text, origin: 'human' }, scope, autoEntries: [target] });
   expect(routed.rules).toEqual({ C1: 1 });
-  expect(routed.direct[0]!.targetId).toBe(target!.id);
+  expect(routed.direct[0]!.targetId).toBe(target.id);
 
   const result = await service.capture({ current: { text, origin: 'human' }, scope });
   expect({
@@ -698,7 +702,7 @@ test('E1 wrapping a correction does not bypass C1', async () => {
 
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(1);
-  expect(list[0]!.id).toBe(target!.id);
+  expect(list[0]!.id).toBe(target.id);
   expect(list[0]!.revision).toBe(2);
 });
 
@@ -940,7 +944,7 @@ test('re-capturing identical text is idempotent and keeps the revision', async (
     createdIds: second.createdIds.length,
   }).toEqual({ written: 0, updated: 0, pendingCreated: 0, createdIds: 0 });
   expect(second.skipped).toHaveLength(1);
-  expect(second.skipped[0]).toContain('unchanged');
+  expect(second.skipped[0]).toContain('already exists');
 
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(1);
@@ -1296,7 +1300,9 @@ test('E1 preference is written directly as a preference', async () => {
   const list = await manager.listMemories({ scope });
   expect(list).toHaveLength(1);
   expect(list[0]!.type).toBe('preference');
-  expect(list[0]!.tags).toContain('auto:rule:E1');
+  expect(list[0]!.origin).toBe('user');
+  expect(list[0]!.trust).toBe('high');
+  expect(list[0]!.tags).toEqual([]);
   expect(await manager.listMemoryCandidates({ scope })).toHaveLength(0);
 });
 
@@ -1351,7 +1357,7 @@ test('C2 treats a partial value as an old-value mismatch', async () => {
   });
   const correction = '更正：test.port 不是 1808，是 18081';
   const routed = routeText({ current: { text: correction, origin: 'human' }, scope, autoEntries: [target] });
-  expect(routed.rules).toEqual({ N: 1 });
+  expect(routed.rules).toEqual({ C2: 1 });
   expect(routed.direct).toHaveLength(0);
   expect(routed.pending).toHaveLength(0);
   expect(routed.dropped[0]!.reason).toBe('old value mismatch');
@@ -1818,12 +1824,12 @@ test('explicit save never applies content-quality gates', async () => {
   // 单字正文：不按质量拒绝。
   const oneChar = await service.capture({ current: { text: '记住：甲', origin: 'human' }, scope });
   expect(oneChar.written).toBe(1);
-  expect((await manager.listMemories({ scope })).some((e) => e.content.includes('结论：甲'))).toBe(true);
+  expect((await manager.listMemories({ scope })).some((e) => e.content === '甲')).toBe(true);
 
   // 普通词「数据库」不是凭据。
   const plainWord = await service.capture({ current: { text: '记住：数据库', origin: 'human' }, scope });
   expect(plainWord.written).toBe(1);
-  expect((await manager.listMemories({ scope })).some((e) => e.content.includes('结论：数据库'))).toBe(true);
+  expect((await manager.listMemories({ scope })).some((e) => e.content === '数据库')).toBe(true);
 });
 
 test('explicit save preserves code blocks and indentation', async () => {
@@ -1880,8 +1886,8 @@ test('fullwidth colon after the save prefix is not part of the body', async () =
   const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
   await service.capture({ current: { text: '记住：test.db.port=18080', origin: 'human' }, scope });
   const [saved] = await manager.listMemories({ scope });
-  expect(saved!.content).toContain('结论：test.db.port=18080');
-  expect(saved!.content).not.toContain('结论：：');
+  expect(saved!.content).toBe('test.db.port=18080');
+  expect(saved!.content).not.toContain('：');
 });
 
 test('$VAR credential references are saved, literal secrets are not', async () => {
@@ -1930,7 +1936,7 @@ test('negated save never triggers a correction update', async () => {
   const before = snapshotOf(target!);
 
   const text = '不要记住：test.port 不是 18093，是 18094';
-  const routed = routeText({ current: { text, origin: 'human' }, scope, autoEntries: [target!] });
+  const routed = routeText({ current: { text, origin: 'human' }, scope, autoEntries: [target] });
   expect(routed.rules).toEqual({ N: 1 });
   const result = await service.capture({ current: { text, origin: 'human' }, scope });
   expect({ written: result.written, updated: result.updated }).toEqual({ written: 0, updated: 0 });
@@ -1987,4 +1993,127 @@ test('English explicit saves require a colon and a body', async () => {
     const result = await service.capture({ current: { text, origin: 'human' }, scope });
     expect({ text, written: result.written }).toEqual({ text, written: 0 });
   }
+});
+
+test('replaying content saved under a suffixed title reports already exists', async () => {
+  const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
+  await service.capture({ current: { text: '记住：dup.port=18080', origin: 'human' }, scope });
+  await service.capture({ current: { text: '记住：dup.port=18081', origin: 'human' }, scope });
+  const replay = await service.capture({
+    current: { text: '记住：dup.port=18081', origin: 'human' },
+    scope,
+  });
+  expect(replay.written).toBe(0);
+  expect(replay.skipped.some((reason) => reason.includes('already exists'))).toBe(true);
+  expect(await manager.listMemories({ scope })).toHaveLength(2);
+});
+
+test('explicit user memory is not downranked as broad auto recall', async () => {
+  await manager.storeMemory({
+    title: 'push',
+    content: '发布流程约定：先 dry-run',
+    scope,
+    origin: 'user',
+    trust: 'high',
+  });
+  const recall = new AutoRecallService(manager);
+  const result = await recall.recall({
+    query: 'push 发布流程',
+    scopes: [scope],
+    excludeIds: [],
+    maxItems: 3,
+    maxCharacters: 300,
+  });
+  expect(result.items.map((item) => item.title)).toContain('push');
+  expect(result.text).toContain('用户保存');
+});
+
+test('deictic explicit save does not leak credentials into content or summary', () => {
+  const routed = routeText({
+    current: { text: '记住这个', origin: 'human' },
+    previousUser: { text: 'redis.internal:6379，密码 sk-abcdefghijklmnopqrstu', origin: 'human' },
+    scope,
+  });
+  expect(routed.direct.length).toBeGreaterThan(0);
+  for (const unit of routed.direct) {
+    expect(unit.candidate?.content ?? '').toContain('redis.internal:6379');
+    expect(unit.candidate?.content ?? '').not.toContain('sk-abcdefghijklmnopqrstu');
+    expect(unit.candidate?.summary ?? '').not.toContain('sk-abcdefghijklmnopqrstu');
+  }
+});
+
+test('E1 body containing the auto status phrase keeps its own ISO time', async () => {
+  const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
+  const first = '记住：dup.body=1\n状态：未确认（自动采集，待核实）\n时间：2026-12-07T07:20:38.210Z';
+  const second = '记住：dup.body=1\n状态：未确认（自动采集，待核实）\n时间：2026-12-08T07:20:38.210Z';
+  await service.capture({ current: { text: first, origin: 'human' }, scope });
+  const result = await service.capture({ current: { text: second, origin: 'human' }, scope });
+  expect(result.written).toBe(1);
+  expect(await manager.listMemories({ scope })).toHaveLength(2);
+});
+
+test('correction with multiple same-field entries does not silently create', async () => {
+  const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
+  await service.capture({ current: { text: '记住：test.port=18096', origin: 'human' }, scope });
+  await service.capture({ current: { text: '记住：test.port=18097', origin: 'human' }, scope });
+
+  const plain = await service.capture({
+    current: { text: 'test.port 改成 18098', origin: 'human' },
+    scope,
+  });
+  expect(plain.written).toBe(0);
+  expect(plain.updated).toBe(0);
+
+  const prefixed = await service.capture({
+    current: { text: '记住：test.port 改成 18098', origin: 'human' },
+    scope,
+  });
+  expect(prefixed.written).toBe(0);
+  expect(prefixed.updated).toBe(0);
+  expect(await manager.listMemories({ scope })).toHaveLength(2);
+});
+
+test('prefixed correction with an explicit old value picks the user/high entry without creating', async () => {
+  await manager.storeMemory({
+    title: 'test.port',
+    content: 'test.port=18096',
+    scope,
+    origin: 'user',
+    trust: 'high',
+  });
+  await manager.storeMemory({
+    title: 'test.port',
+    content: '结论：test.port=18097',
+    scope,
+    origin: 'agent',
+    trust: 'low',
+  });
+  const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
+  const result = await service.capture({
+    current: { text: '记住：test.port 不是 18096，是 18098', origin: 'human' },
+    scope,
+  });
+  expect(result.written).toBe(0);
+  expect(result.updated).toBe(0);
+  expect(await manager.listMemories({ scope })).toHaveLength(2);
+});
+
+test('prefixed old-value mismatch is not turned into a new explicit save', async () => {
+  const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
+  await service.capture({ current: { text: '记住：test.port=18096', origin: 'human' }, scope });
+  const result = await service.capture({
+    current: { text: '记住：test.port 不是 18097，是 18098', origin: 'human' },
+    scope,
+  });
+  expect(result.written).toBe(0);
+  expect(await manager.listMemories({ scope })).toHaveLength(1);
+});
+
+test('explicit save containing 改成 without a supported field is still saved', async () => {
+  const service = new AutoCaptureService(manager, DEFAULT_AUTO_CAPTURE);
+  for (const text of ['记住：以后项目统一改成 Bun', '记住：默认编辑器改成 Neovim']) {
+    const result = await service.capture({ current: { text, origin: 'human' }, scope });
+    expect(result.written).toBe(1);
+  }
+  expect(await manager.listMemories({ scope })).toHaveLength(2);
 });

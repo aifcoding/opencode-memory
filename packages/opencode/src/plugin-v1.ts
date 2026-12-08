@@ -602,16 +602,23 @@ export const v1Plugin: Plugin = async (
           tags: z.array(z.string()).default([]).describe('标签'),
         },
         async execute(args: { title: string; content: string; type: string; tags: string[] }) {
-          const memory = await manager.storeMemory({
-            scope: DEFAULT_MEMORY_SCOPE,
-            origin: 'user',
-            trust: 'high',
-            title: args.title,
-            content: args.content,
-            type: args.type as 'preference' | 'fact' | 'decision' | 'solution' | 'convention',
-            tags: args.tags,
-          });
-          return `已记住 (id=${memory.id}) ${memory.title}`;
+          try {
+            const memory = await manager.storeMemory({
+              scope: DEFAULT_MEMORY_SCOPE,
+              origin: 'user',
+              trust: 'high',
+              title: args.title,
+              content: args.content,
+              type: args.type as 'preference' | 'fact' | 'decision' | 'solution' | 'convention',
+              tags: args.tags,
+            });
+            return `已记住 (id=${memory.id}) ${memory.title}`;
+          } catch (error) {
+            if (error instanceof Error && error.name === 'DuplicateMemoryError') {
+              return '同内容记忆已存在，未重复写入；如需固定或修改，请按 id 使用 memory_pin / memory_update。';
+            }
+            throw error;
+          }
         },
       },
 

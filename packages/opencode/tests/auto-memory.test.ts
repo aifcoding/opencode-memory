@@ -254,23 +254,13 @@ function withOverrides(overrides: Record<string, (...args: any[]) => any>): Test
 }
 
 test('same-turn update is not echoed but other related memories still recall', async () => {
-  const messages = [
-    { role: 'user', content: [{ type: 'text', text: '记住：test.port=18096' }] },
-  ];
-  const captureOnly = {
-    ...config,
-    recall: { ...config.recall, mode: 'off' as const },
-  };
-  const preset = await run({
-    manager,
-    config: captureOnly,
+  const updated = await manager.storeMemory({
+    title: 'test.port',
+    content: '结论：test.port=18096',
     scope,
-    sessionID: 'ses_preset',
-    messages,
+    origin: 'agent',
+    trust: 'low',
   });
-  expect(preset.captured).toBe(1);
-
-  const [updated] = await manager.listMemories({ scope });
   const other = await manager.storeMemory({
     title: 'test.port 备用连接',
     content: 'test.port 备用连接指向 127.0.0.1:18099',
@@ -300,7 +290,7 @@ test('same-turn update is not echoed but other related memories still recall', a
   expect(result.recalled).toBe(1);
   const inject = result.inject ?? '';
   expect(inject).toContain(`[id=${other.id} |`);
-  expect(inject).not.toContain(`[id=${updated!.id} |`);
+  expect(inject).not.toContain(`[id=${updated.id} |`);
   expect(await manager.listMemories({ scope })).toHaveLength(2);
 });
 
@@ -627,4 +617,50 @@ test('credential material is redacted instead of dropping the whole extraction',
   expect(material.messages[0]!.text).not.toContain('abc123');
   expect(material.messages[0]!.text).toContain('[REDACTED]');
   expect(material.messages[2]!.text).toBe('密码走环境变量');
+});
+
+test('unapplied correction surfaces a notice instead of silently failing', async () => {
+  const captureOnly = { ...config, recall: { ...config.recall, mode: 'off' as const } };
+  const saved = await run({
+    manager,
+    config: captureOnly,
+    scope,
+    sessionID: 'ses_save',
+    messages: [{ role: 'user', content: [{ type: 'text', text: '记住：test.port=18096' }] }],
+  });
+  expect(saved.captured).toBe(1);
+
+  const result = await run({
+    manager,
+    config,
+    scope,
+    sessionID: 'ses_correct',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'test.port 改成 18097' }] }],
+  });
+  expect(result.captured).toBe(0);
+  expect(result.notice).toContain('未自动更新');
+  expect(await manager.listMemories({ scope })).toHaveLength(1);
+});
+
+test('explicit save wrapping a correction of user/high is not turned into a new memory', async () => {
+  const captureOnly = { ...config, recall: { ...config.recall, mode: 'off' as const } };
+  await run({
+    manager,
+    config: captureOnly,
+    scope,
+    sessionID: 'ses_save2',
+    messages: [{ role: 'user', content: [{ type: 'text', text: '记住：test.port=18096' }] }],
+  });
+  const result = await run({
+    manager,
+    config,
+    scope,
+    sessionID: 'ses_correct2',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: '记住：test.port 改成 18098' }] },
+    ],
+  });
+  expect(result.captured).toBe(0);
+  expect(result.notice).toContain('未自动更新');
+  expect(await manager.listMemories({ scope })).toHaveLength(1);
 });

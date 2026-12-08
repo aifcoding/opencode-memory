@@ -186,7 +186,7 @@ v1 宿主没有结构化来源，也无法强制工具隔离（SDK 没有 permis
 | `capture.agent` | `string` | 无 | **已弃用**：启动报迁移错误，改用 `capture.model` |
 | `capture.trustRoleAsOrigin` | `boolean` | `false` | 仅 v1 宿主兼容保留：v1 无法强制工具隔离，提取 fail-closed 拒绝；该开关不改变结果 |
 | `capture.maxCandidates` | `number` | `8` | 单次最多生成的候选数量（1..20） |
-| `autoCapture.enabled` | `boolean` | `true` | 是否自动写入高置信信号（`origin=agent`、`trust=low`） |
+| `autoCapture.enabled` | `boolean` | `true` | 是否自动执行显式保存（`origin=user`、`trust=high`）；C1 纠正只更新既有 `agent/low`，不新建弱信号条目 |
 | `autoCapture.mode` | `'on' \| 'shadow'` | `'on'` | `shadow` 生成候选但不写入；仍推进会话游标，无决策记录 |
 | `autoCapture.maxWritesPerTurn` | `number` | `3` | 单轮最多写入条数（0..10） |
 | `autoRecall.mode` | `'off' \| 'hint' \| 'shadow' \| 'auto'` | `'auto'` | `auto` 检索并注入摘要；`hint` 只注入固定检索规则 |
@@ -195,7 +195,7 @@ v1 宿主没有结构化来源，也无法强制工具隔离（SDK 没有 permis
 
 capture 会增加模型调用成本并处理会话内容；默认关闭，候选审批前不会参与召回、Pin 或注入。
 
-`capture` 与 `autoCapture` 是两条独立路径：`capture` 默认关闭，生成待审批的 `memory_candidates`；`autoCapture` 在 v2 默认开启，直接写入 `memories`，无需候选审批，写入后即可参与检索和自动召回，仍标记为 `origin=agent`、`trust=low`。凭据过滤仅拒绝命中现有规则的输入，不保证识别所有敏感信息；不要输入或保存凭据。使用远程模型时，自动召回的内容可能随请求发送给提供商。
+`capture` 与 `autoCapture` 是两条独立路径：`capture` 默认关闭，生成待审批的 `memory_candidates`；`autoCapture` 在 v2 默认开启，直接写入 `memories`，无需候选审批：显式保存写 `origin=user`、`trust=high`；C1 纠正只更新既有 `agent/low`，不新建弱信号条目。写入后即可参与检索和自动召回。凭据过滤仅拒绝命中现有规则的输入，不保证识别所有敏感信息；不要输入或保存凭据。使用远程模型时，自动召回的内容可能随请求发送给提供商。
 
 如需关闭自动记忆（不影响独立配置的 `capture`）：
 
@@ -293,16 +293,16 @@ MCP 侧通过 `extraction` 配置块启用 LLM 提取，并提供 `memory_extrac
 v2 在每个模型请求前执行一次自动记忆流程：
 
 1. **采集**：只执行**显式记忆指令**，隐式内容不采：
-   - **立即直写** `memories`（`origin=agent`、`trust=low`）：`记住/记一下/保存下来 + 正文`（整条消息作为一条记忆；正文原样保留代码块、缩进和换行；不按问句/长度/字数做质量筛选，上限对齐存储上限）；行为规则不再自动写入，需显式保存（如 `记住：以后统一用 Bun`）；明确纠正（带 `更正/改成/记住` 等意图 + 唯一目标 + 旧值相符 → CAS 更新为新值）。
+   - **立即直写** `memories`：显式保存写 `origin=user`、`trust=high`，正文为去掉保存指令并脱敏后的内容（保留代码块、缩进和换行；不按问句/长度/字数做质量筛选，上限对齐存储上限），不附加自动元信息或 `auto` 标签；C1 纠正只更新既有 `agent/low`，不新建弱信号条目。显式保存不自动 Pin（可手动 Pin，受配额）。行为规则不再自动写入，需显式保存（如 `记住：以后统一用 Bun`）；明确纠正仅对 `agent/low` 条目 CAS 更新；目标是 `user/high` 时不自动改，提示按 id 使用 `memory_update`；同内容已存在时提示、不重复写入。
    - **不采**：随口说的配置（`probe.port=18093`）、粘贴的日志/JSON/表格、决策句、问答对——规则层不写入也不产候选，交给压缩/手动 LLM 提取。
    - **指代不明**（`记住这个`，上下文没有唯一结构化对象）：不写入、不产候选，提示澄清。
-   - **安全边界**：来源必须是可信人工输入（automation/引用中的「记住」不执行）；凭据脱敏，仅凭据时不保存并告知；写入失败明确反馈，不静默转候选；同标题不同正文时另建新条目，不覆盖既有记忆。
+   - **安全边界**：来源必须是可信人工输入（automation/引用中的「记住」不执行）；凭据脱敏，仅凭据时不保存并告知；写入失败明确反馈，不静默转候选；同标题不同正文时尽力生成唯一标题（标题不是身份键），不覆盖既有记忆。
 2. **召回**：默认 `auto`，统一使用 `global/default`，走 FTS + 标题关键词准入（英文词边界、泛词过滤），注入摘要块；`hint` 只注入固定检索提示；缓存按「用户问题 + 最近工具结果」区分。未审批候选不在 `memories` 表，召回与 `memory_recall` 都不返回。
 3. **隔离**：自动记忆调用有外层异常捕获；采集与召回已分别 try/catch，但 Pin transform 在该捕获之外。注入不落库。
 
 辅助提取（LLM）默认关闭；启用后会把经本地脱敏的会话材料发送给所选模型（缺省用宿主默认模型，可用 `capture.model` 固定模型；未配置时用宿主默认），可能产生费用；脱敏基于正则，不保证识别所有秘密。`capture.autoApprove=true` 时提取结果直接入库（`trust=high`，立即可召回）；默认 `false` 仍走候选审批。首次加载会自动生成 `/memory-list`、`/memory-candidates`、`/memory-review`、`/memory-search` 四个 TUI 命令模板（不会覆盖已有文件）。
 
-限制：显式指令不再受 `maxWritesPerTurn` 截断（该额度保留给 LLM 提取/候选路径）；同一 scope 每日最多 20 条新增待审候选；14 天过期未实现；游标按用户文本 hash 去重，相同文本后续输入会跳过；规则层不再产生隐式候选；规则面向中文，质量未标定；人工记忆与高信任记忆不会被自动改写；同标题不同正文会新建唯一标题条目（不覆盖）；凭据命中片段脱敏后继续（整条仅凭据才放弃），正则不保证识别所有秘密；v1 不启用。完整准入规则见 [`admission-rules.md`](openspec/changes/2026-11-24-auto-memory-loop/admission-rules.md)。
+限制：显式指令不再受 `maxWritesPerTurn` 截断（该额度保留给 LLM 提取/候选路径）；同一 scope 每日最多 20 条新增待审候选；14 天过期未实现；游标按用户文本 hash 去重，相同文本后续输入会跳过；规则层不再产生隐式候选；规则面向中文，质量未标定；人工记忆与高信任记忆不会被自动改写；同标题不同正文会尽力生成唯一标题条目（标题不是身份键；不覆盖）；凭据命中片段脱敏后继续（整条仅凭据才放弃），正则不保证识别所有秘密；v1 不启用。完整准入规则见 [`admission-rules.md`](openspec/changes/2026-11-24-auto-memory-loop/admission-rules.md)。
 
 ### 英文指令
 

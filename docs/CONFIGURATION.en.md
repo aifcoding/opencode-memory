@@ -123,7 +123,7 @@ English natural-language corrections are not auto-applied; use `memory_update` b
 
 - Only explicit saves and explicit corrections are written by the rule layer; behavior rules require an explicit save.
 - Explicit saves keep the body verbatim (code blocks, indentation, line breaks); no question/length quality gate.
-- Same title with a different body creates a new uniquely titled entry instead of overwriting.
+- Explicit saves are written as `origin=user`, `trust=high`; C1 only corrects `agent/low`. Corrections targeting `user/high` are not applied automatically and prompt for `memory_update` by id. Identical content prompts instead of duplicating. Same title with a different body creates a best-effort uniquely titled entry (the title is not an identity key) instead of overwriting.
 - Corrections require an explicit memory intent, a unique target and matching old value; they store the normalized new value.
 - Implicit content is not captured by the rule layer; use LLM extraction or manual tools.
 - Pending candidates never participate in recall; approval is the only path into `memories`.
